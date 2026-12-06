@@ -71,3 +71,36 @@ when the trend turns down. In the mirror downtrend it keeps 0.94 of its
 score while a buy-and-hold entry would ride the whole fall. That asymmetry
 — lose little when wrong, capture most of the move when right — is the whole
 bet, because the final window's direction is unknown.
+
+## Limitations & future work
+
+Three things were deliberately left undone. **(1) No per-asset tuning:**
+ETH, SOL and RAY share the same EMA lengths (16/64/96), 0.5% momentum
+threshold and 30% position size. All three rose 7–10% on the practice
+window, so one shared setting looked fine — but the assets differ in
+volatility, and a basket plateau need not be the best point for any single
+asset. Per-asset search was skipped to avoid fitting three parameter sets
+to one short window. **(2) No volatility-adaptive sizing:** every entry is
+a fixed 30% of holdings, however volatile the window is — it leaves return
+on the table in calm trends and can sit ~90% invested into chop, paying
+the 0.6% round-trip cost repeatedly. **(3) No multi-strategy ensemble:**
+the bot is one rule set, EMA trend following with a 3-candle confirmed
+exit, with no second, decorrelated signal to fall back on when trend
+following is the wrong regime.
+
+The portfolio guard is a pure backstop: the 6% total-drawdown clear-out
+never fired on any test window (practice drawdown 2.61%, mirror downtrend
+3.26%), so it is untested against a real crash — and a sharp but brief dip
+could liquidate all three positions at the worst moment and lock the bot
+out for 6 hours.
+
+**When this strategy loses.** Sustained chop whipsaws the 3-candle
+confirmed exit: each false break costs 0.3% out plus re-entry fees, and a
+few in a row can eat the whole edge (15 trades for a 1.0166 practice score
+leaves little fee budget — the baseline's 440 trades for 0.6209 show how
+fast turnover destroys the score). A one-sided melt-up is the opposite
+cost: the bot sells on confirmed breaks and pays to re-enter, so it trails
+a buy-and-hold that just sits through the noise. The bet is that the final
+window is neither pure chop nor pure melt-up, but a trend with a turn in
+it — and the 0.9381 mirror-downtrend score, against the baseline's 0.6209,
+shows the downside protection is worth the upside given up.
