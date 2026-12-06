@@ -4,7 +4,8 @@
 //   - Per asset (ETH, SOL, RAY, quoted in BTC) it tracks EMAs of log closes:
 //     fast 16, slow 64, exit 96 candles (15 min each: 4 h / 16 h / 24 h).
 //   - Entry, when flat: fast EMA above slow EMA, close above fast EMA, and the
-//     close up at least 0.5% over the last 8 candles. One buy of 30% of total
+//     close up at least 0.5% over the last 8 candles, and normalized slow-EMA
+//     slope over 12 candles is at least 0.40. One buy of 30% of total
 //     holdings; at most one position per asset.
 //   - Exit, when holding: sell 100% when the close has been below the exit EMA
 //     (or fast below slow) for 3 consecutive candles of that asset, or the
@@ -56,6 +57,7 @@ const HOLD = '{"action":"hold"}\n';
 /** One asset's state. Money is BigInt pBTC; indicator inputs are float log-prices. */
 interface AssetState {
   closes: number[];
+  slowHistory: number[];
   emaFast: number | null;
   emaSlow: number | null;
   emaExit: number | null;
@@ -79,7 +81,7 @@ function assetState(a: string): AssetState {
   let s = assets.get(a);
   if (s === undefined) {
     s = {
-      closes: [], emaFast: null, emaSlow: null, emaExit: null,
+      closes: [], slowHistory: [], emaFast: null, emaSlow: null, emaExit: null,
       qty: 0n, latest: 0n, pending: null, entryMark: 0n, peakMark: 0n, exitCount: 0,
     };
     assets.set(a, s);
@@ -179,6 +181,8 @@ function decide(line: string): string {
   s.emaFast = ema(s.emaFast, FAST_SPAN);
   s.emaSlow = ema(s.emaSlow, SLOW_SPAN);
   s.emaExit = ema(s.emaExit, EXIT_SPAN);
+  s.slowHistory.push(s.emaSlow);
+  if (s.slowHistory.length > 300) s.slowHistory.shift();
 
   const eq = equity();
   if (eq > peakEquity) peakEquity = eq;
@@ -191,6 +195,16 @@ function decide(line: string): string {
   const uptrend = s.emaFast > s.emaSlow && logc > s.emaFast;
   const momN = Math.min(MOM_LOOKBACK, s.closes.length - 1);
   const mom = logc - s.closes[s.closes.length - 1 - momN];
+  const slopeK = 12;
+  const slowPast = s.slowHistory[s.slowHistory.length - 1 - slopeK];
+  const rets = s.closes.slice(-33).slice(1).map((x, i) => x - s.closes.slice(-33)[i]);
+  const returnMean = rets.length ? rets.reduce((sum, x) => sum + x, 0) / rets.length : 0;
+  const returnVol = rets.length
+    ? Math.sqrt(rets.reduce((sum, x) => sum + (x - returnMean) ** 2, 0) / rets.length)
+    : 0;
+  const slopeRatio = slowPast === undefined ? -Infinity
+    : returnVol === 0 ? (s.emaSlow! > slowPast ? Infinity : 0)
+    : (s.emaSlow! - slowPast) / (Math.sqrt(slopeK) * returnVol);
 
   // --- Exits (checked before entries, every candle while holding). ---
   if (s.qty > 0n) {
@@ -213,6 +227,7 @@ function decide(line: string): string {
   if (step < cooldownUntil) return HOLD;
   if (!uptrend) return HOLD;
   if (mom < MOM_THRESH) return HOLD;
+  if (slopeRatio < 0.40) return HOLD;
   // Size the buy at BUY_PCT of total holdings, but never more than the free
   // BTC balance allows (other buys still waiting to fill reserve their spend).
   const E = eq;
